@@ -59,6 +59,7 @@ type extrasCacheKey struct {
 type exitTraceCacheKey struct {
 	extrasKey extrasCacheKey
 	room      int
+	e1Min     bool
 }
 
 type memorySourceCache struct {
@@ -415,11 +416,15 @@ func (a *app) exitTraces(st *store.State) ([]memsrc.Candidate, []entry.ExitTrace
 		return nil, nil
 	}
 	room := memsrc.ResidentBytes
-	if a.c != nil && a.c.Cfg.ResidentBytes > 0 {
-		room = a.c.Cfg.ResidentBytes
+	e1Min := false
+	if a.c != nil {
+		if a.c.Cfg.ResidentBytes > 0 {
+			room = a.c.Cfg.ResidentBytes
+		}
+		e1Min = a.c.Cfg.RecallE1MinEnabled()
 	}
 	extrasKey, _, _, _ := a.buildExtrasKey(st, true)
-	ek := exitTraceCacheKey{extrasKey: extrasKey, room: room}
+	ek := exitTraceCacheKey{extrasKey: extrasKey, room: room, e1Min: e1Min}
 
 	a.memCacheMu.RLock()
 	if a.memCache.exitValid && a.memCache.exitKey == ek {
@@ -429,7 +434,7 @@ func (a *app) exitTraces(st *store.State) ([]memsrc.Candidate, []entry.ExitTrace
 	}
 	a.memCacheMu.RUnlock()
 
-	cands, traces := memsrc.CompileResident(st, a.traceExtras(st), room)
+	cands, traces := memsrc.CompileResidentWithOptions(st, a.traceExtras(st), room, memsrc.CompileOptions{E1MinLayout: e1Min})
 
 	a.memCacheMu.Lock()
 	if a.memCache.gen == extrasKey.ppKey.gen {
@@ -450,8 +455,13 @@ func (a *app) memoryPage(p memsrc.Params) (memsrc.Result, memsrc.Counts, error) 
 	if snap == nil || snap.State == nil {
 		return memsrc.Result{}, memsrc.Counts{}, &ext.Error{Code: "not_ready", Message: "enkeep memory has not loaded its entries yet"}
 	}
-	if p.ResidentBytes == 0 && a.c != nil {
-		p.ResidentBytes = a.c.Cfg.ResidentBytes
+	if a.c != nil {
+		if p.ResidentBytes == 0 {
+			p.ResidentBytes = a.c.Cfg.ResidentBytes
+		}
+		if !p.E1Min {
+			p.E1Min = a.c.Cfg.RecallE1MinEnabled()
+		}
 	}
 	return memsrc.HubPageWith(snap.State, snap.Profile, a.memoryExtras(snap.State), p)
 }
@@ -467,6 +477,7 @@ func (a *app) warmMemoryPoolForSnapshot(st *store.State) {
 		return
 	}
 	residentBytes := a.c.Cfg.ResidentBytes
+	e1Min := a.c.Cfg.RecallE1MinEnabled()
 	extras := a.memoryExtras(snap.State)
 	if a.isClosed() || a.c.Live.Snapshot() != snap {
 		return
@@ -475,6 +486,7 @@ func (a *app) warmMemoryPoolForSnapshot(st *store.State) {
 		Contribution:  memorySourceID,
 		Limit:         1,
 		ResidentBytes: residentBytes,
+		E1Min:         e1Min,
 	})
 }
 
